@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Farmer Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <style>
+        body{
+            background: linear-gradient(135deg,#1b5e20,#66bb6a);
+            color:white;
+            font-family:sans-serif;
+            padding:20px;
+        }
+
+        .form-box{
+            max-width:450px;
+            margin:auto;
+            background:rgba(0,0,0,0.2);
+            padding:20px;
+            border-radius:12px;
+        }
+
+        .grid{
+            display:grid;
+            grid-template-columns:repeat(auto-fit,minmax(250px,1fr));
+            gap:20px;
+            margin-top:20px;
+        }
+
+        .card{
+            background:rgba(0,0,0,0.3);
+            padding:15px;
+            border-radius:10px;
+        }
+
+        input,select{
+            width:100%;
+            padding:10px;
+            margin-top:8px;
+            border-radius:6px;
+            border:none;
+        }
+
+        button{
+            width:100%;
+            padding:10px;
+            margin-top:8px;
+            border:none;
+            border-radius:6px;
+            background:#2e7d32;
+            color:white;
+            cursor:pointer;
+        }
+
+        button:hover{
+            background:#1b5e20;
+        }
+    </style>
+</head>
+
+<body>
+
+<h2 id="farmerTitle">🌾 Farmer Dashboard</h2>
+<button onclick="setLanguage('en')">English</button>
+<button onclick="setLanguage('ta')">தமிழ்</button>
+
+<script src="/js/translations.js"></script>
+
+
+<!-- ADD PRODUCT -->
+<div class="form-box">
+
+    <h3 id="addProductTitle">Add Product</h3>
+
+    <input id="name" placeholder="Product Name">
+
+    <select id="category">
+        <option>Vegetables</option>
+        <option>Fruits</option>
+        <option>Rice</option>
+        <option>Grains</option>
+        <option>Pulses</option>
+        <option>Others</option>
+    </select>
+
+    <input id="quantity" type="number" placeholder="Quantity">
+    <input id="unit" placeholder="Unit">
+    <input id="price" type="number" placeholder="Price">
+    <input id="expiry" type="date">
+    <input id="minStock" type="number" placeholder="Min Stock Level">
+    
+    <input type="file" id="imageInput" accept="image/*" capture="environment">
+<input type="hidden" id="imageUrl">
+
+<img id="preview" width="150" style="display:none;">
+
+    <button id="addBtn" onclick="addProduct()">Add Product</button>
+
+</div>
+
+<h3 id="myProductsTitle">📦 My Products</h3>
+<div id="products" class="grid"></div>
+
+<script>
+
+    const farmerId = localStorage.getItem("userId");
+    console.log("Farmer ID:", farmerId);
+
+    if(!farmerId){
+        alert("Please login first");
+        window.location.href = "/";
+    }
+    
+    document.getElementById("imageInput").onchange = function (event) {
+        let file = event.target.files[0];
+        let preview = document.getElementById("preview");
+
+        preview.src = URL.createObjectURL(file);
+        preview.style.display = "block";
+    };
+
+    async function uploadImage() {
+        const file = document.getElementById("imageInput").files[0];
+        
+        if (!file) {
+            document.getElementById("imageUrl").value = "";
+            return;
+        }
+
+
+        let formData = new FormData();
+        formData.append("file", file);
+
+        let res = await fetch("/upload", {
+            method: "POST",
+            body: formData
+        });
+
+        let imageUrl = await res.text();
+        document.getElementById("imageUrl").value = imageUrl;
+    }
+    
+    
+
+    async function addProduct() {
+
+        const userId = localStorage.getItem("userId");
+
+        const name = document.getElementById("name").value.trim();
+        const category = document.getElementById("category").value;
+        const quantity = document.getElementById("quantity").value;
+        const unit = document.getElementById("unit").value;
+        const price = document.getElementById("price").value;
+        const expiry = document.getElementById("expiry").value;
+        const minStock = document.getElementById("minStock").value;
+
+        console.log({ name: name, category: category, quantity: quantity });
+        await uploadImage();
+        let imageUrl = document.getElementById("imageUrl").value;
+
+        fetch('/products/add?userId=' + userId, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: name,
+                category: category,
+                quantity: quantity,
+                unit: unit,
+                price: price,
+                expiryDate: expiry,
+                minStockLevel: minStock || 10,
+                imageUrl: imageUrl  
+            })
+        })
+        .then(res => res.text())
+        .then(msg => {
+            alert(msg);
+            loadProducts();
+        });
+    }
+
+    function loadProducts(){
+
+        fetch('/products/farmer?userId=' + farmerId)
+        .then(res=>res.json())
+        .then(data=>{
+
+            let html="";
+
+            
+            const lang = localStorage.getItem("lang") || "en";
+            const t = translations[lang];
+            
+            if(data.length === 0){
+                html = `<p>${t.no_products}</p>`;
+            }
+
+            data.forEach(p=>{
+                html+=`
+                <div class="card">
+                🌾 <b>${p.name}</b><br>
+                ${t.category}: ${p.category}<br>
+                ${t.quantity}: ${p.quantity}<br>
+                ${t.price_label}: ₹${p.price}<br>
+                Status: ${p.status}<br><br>
+
+                <input id="in-${p.productId}" type="number" placeholder="${t.add_qty}">
+                <button onclick="stockIn(${p.productId})">${t.stock_in}</button>
+
+                <input id="out-${p.productId}" type="number" placeholder="${t.remove_qty}">
+                <button onclick="stockOut(${p.productId})">${t.stock_out}</button>
+
+                </div>`;
+            });
+            document.getElementById("products").innerHTML = html;
+        });
+    }
+
+    // ✅ PATCH: userId added to record transaction
+    function stockIn(id){
+
+        const qty = document.getElementById("in-"+id).value;
+
+        if(!qty){
+            alert("Enter quantity");
+            return;
+        }
+
+        const userId = localStorage.getItem("userId");
+
+        fetch(`/products/stock-in?productId=${id}&quantity=${qty}&userId=${userId}`,{
+            method:'POST'
+        })
+        .then(res=>res.text())
+        .then(msg=>{
+            alert(msg);
+            loadProducts();
+        });
+    }
+
+    // ✅ PATCH: userId added to record transaction
+    function stockOut(id){
+
+        const qty = document.getElementById("out-"+id).value;
+
+        if(!qty){
+            alert("Enter quantity");
+            return;
+        }
+
+        const userId = localStorage.getItem("userId");
+
+        fetch(`/products/stock-out?productId=${id}&quantity=${qty}&userId=${userId}`,{
+            method:'POST'
+        })
+        .then(res=>res.text())
+        .then(msg=>{
+            alert(msg);
+            loadProducts();
+        });
+    }
+
+    window.onload = function(){
+        loadProducts();
+        applyTranslation();
+    };
+
+</script>
+
+</body>
+</html>
